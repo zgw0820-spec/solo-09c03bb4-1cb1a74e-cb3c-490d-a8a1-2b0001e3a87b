@@ -1,0 +1,465 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>ECMP 三上联调权演练</title>
+<style>
+  :root {
+    --u1: #2563eb;
+    --u2: #059669;
+    --u3: #d97706;
+    --bg: #f6f7f9;
+    --card: #ffffff;
+    --border: #e3e6ea;
+    --text: #1f2933;
+    --muted: #6b7280;
+    --danger: #dc2626;
+    --ok: #047857;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    font-size: 14px;
+  }
+  header {
+    background: #111827;
+    color: #fff;
+    padding: 14px 24px;
+  }
+  header h1 { margin: 0; font-size: 18px; }
+  header p { margin: 4px 0 0; color: #9ca3af; font-size: 12px; }
+  main {
+    max-width: 1180px;
+    margin: 20px auto;
+    padding: 0 16px 48px;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 16px;
+  }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 16px;
+  }
+  .card.wide { grid-column: 1 / -1; }
+  .card h2 { margin: 0 0 12px; font-size: 15px; }
+  label { display: block; font-size: 12px; color: var(--muted); margin: 8px 0 3px; }
+  input[type=number], input[type=text] {
+    width: 100%;
+    padding: 7px 9px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    font-size: 13px;
+  }
+  .grid5 {
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    gap: 8px;
+  }
+  .grid3 {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
+  }
+  button {
+    border: 0;
+    border-radius: 6px;
+    padding: 8px 14px;
+    font-size: 13px;
+    cursor: pointer;
+    margin-right: 8px;
+    margin-top: 10px;
+  }
+  button.primary { background: #2563eb; color: #fff; }
+  button.secondary { background: #e5e7eb; color: #111827; }
+  button.danger { background: #fee2e2; color: var(--danger); }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  .hint { color: var(--muted); font-size: 12px; margin-top: 6px; }
+  .msg { margin-top: 10px; padding: 9px 11px; border-radius: 6px; font-size: 13px; white-space: pre-wrap; display: none; }
+  .msg.ok { background: #ecfdf5; color: var(--ok); display: block; }
+  .msg.err { background: #fef2f2; color: var(--danger); display: block; }
+  .msg.info { background: #eff6ff; color: #1d4ed8; display: block; }
+  table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  th, td { padding: 6px 8px; border-bottom: 1px solid var(--border); text-align: left; }
+  th { color: var(--muted); font-weight: 600; }
+  .bucket-grid {
+    display: grid;
+    grid-template-columns: repeat(16, 1fr);
+    gap: 4px;
+  }
+  .bucket {
+    aspect-ratio: 1;
+    border-radius: 5px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 10px;
+    color: #fff;
+    position: relative;
+    cursor: default;
+  }
+  .bucket.uplink1 { background: var(--u1); }
+  .bucket.uplink2 { background: var(--u2); }
+  .bucket.uplink3 { background: var(--u3); }
+  .bucket.busy::after {
+    content: "";
+    position: absolute;
+    inset: 3px;
+    border: 1.5px solid rgba(255,255,255,.9);
+    border-radius: 3px;
+  }
+  .legend { display: flex; gap: 16px; margin: 10px 0; font-size: 12px; color: var(--muted); flex-wrap: wrap; }
+  .dot { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 5px; vertical-align: -1px; }
+  .dot.u1 { background: var(--u1); }
+  .dot.u2 { background: var(--u2); }
+  .dot.u3 { background: var(--u3); }
+  .dot.busy { background: #fff; border: 2px solid #111827; }
+  .badge {
+    display: inline-block;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .badge.wait { background: #fffbeb; color: #b45309; border: 1px solid #fde68a; }
+  .badge.none { background: #f3f4f6; color: var(--muted); }
+  .shortfall-row { font-weight: 700; color: var(--danger); }
+  .ok-text { color: var(--ok); font-weight: 600; }
+  .events { max-height: 240px; overflow-y: auto; font-family: ui-monospace, Menlo, monospace; font-size: 12px; }
+  .events div { padding: 4px 0; border-bottom: 1px dashed var(--border); }
+  .t { color: var(--muted); margin-right: 6px; }
+  .tag-end { color: var(--danger); }
+  .tag-applied { color: var(--ok); font-weight: 700; }
+</style>
+</head>
+<body>
+<header>
+  <h1>ECMP 三上联调权演练页</h1>
+  <p>64 个 ECMP 桶 · 五元组哈希定桶 · 仅迁移空桶 · 凑不齐则等待并在占用变化后自动重试</p>
+</header>
+
+<main>
+  <section class="card">
+    <h2>① 试发首包 / 续包 / 结束流</h2>
+    <div class="grid5">
+      <div><label>源 IPv4</label><input id="src_ip" type="text" value="10.0.0.1" /></div>
+      <div><label>目的 IPv4</label><input id="dst_ip" type="text" value="10.1.0.1" /></div>
+      <div><label>源端口</label><input id="src_port" type="number" min="0" max="65535" value="10001" /></div>
+      <div><label>目的端口</label><input id="dst_port" type="number" min="0" max="65535" value="443" /></div>
+      <div><label>协议号 (6=TCP)</label><input id="protocol" type="number" min="0" max="255" value="6" /></div>
+    </div>
+    <div>
+      <button class="primary" onclick="postFlow('first-packet')">试发首包</button>
+      <button class="secondary" onclick="postFlow('continuation-packet')">试发续包</button>
+      <button class="danger" onclick="postFlow('end')">结束该流</button>
+    </div>
+    <div class="hint">首包按<em>现行表</em>定桶并钉住出口；续包始终走首包出口，切表也不改变。</div>
+    <div id="flowMsg" class="msg"></div>
+  </section>
+
+  <section class="card">
+    <h2>② 设定三上联目标桶数（非负整数，合计 64）</h2>
+    <div class="grid3">
+      <div><label>uplink1 目标桶数</label><input id="t1" type="number" min="0" value="30" /></div>
+      <div><label>uplink2 目标桶数</label><input id="t2" type="number" min="0" value="20" /></div>
+      <div><label>uplink3 目标桶数</label><input id="t3" type="number" min="0" value="14" /></div>
+    </div>
+    <div class="hint">当前合计：<span id="sumTarget">64</span> / 64</div>
+    <div>
+      <button class="secondary" onclick="dryRun()">试算新表</button>
+      <button class="primary" onclick="submitAdjustment()">提交调整（切表 / 进入等待）</button>
+    </div>
+    <div id="adjMsg" class="msg"></div>
+    <div id="dryResult"></div>
+  </section>
+
+  <section class="card wide">
+    <h2>③ 当前等待中的调整</h2>
+    <div id="pendingBox"></div>
+  </section>
+
+  <section class="card wide">
+    <h2>④ 当前桶表（64 桶；白框表示桶上有活动流）</h2>
+    <div class="legend">
+      <span><span class="dot u1"></span>uplink1</span>
+      <span><span class="dot u2"></span>uplink2</span>
+      <span><span class="dot u3"></span>uplink3</span>
+      <span><span class="dot busy"></span>有活动流（不可迁移）</span>
+    </div>
+    <div id="countsLine" class="hint"></div>
+    <div class="bucket-grid" id="bucketGrid"></div>
+  </section>
+
+  <section class="card wide">
+    <h2>⑤ 活动流（含试流选中的桶与出口）</h2>
+    <table>
+      <thead>
+        <tr><th>五元组</th><th>哈希桶</th><th>出口</th><th>包数</th><th>操作</th></tr>
+      </thead>
+      <tbody id="flowRows"></tbody>
+    </table>
+  </section>
+
+  <section class="card wide">
+    <h2>⑥ 事件日志</h2>
+    <div class="events" id="eventLog"></div>
+  </section>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+
+function tuplePayload() {
+  return {
+    src_ip: $("src_ip").value.trim(),
+    dst_ip: $("dst_ip").value.trim(),
+    src_port: Number($("src_port").value),
+    dst_port: Number($("dst_port").value),
+    protocol: Number($("protocol").value),
+  };
+}
+
+function targetsPayload() {
+  return {
+    uplink1: Number($("t1").value),
+    uplink2: Number($("t2").value),
+    uplink3: Number($("t3").value),
+  };
+}
+
+function show(el, kind, text) {
+  el.className = "msg " + kind;
+  el.textContent = text;
+}
+
+async function api(path, payload) {
+  const resp = await fetch(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok) {
+    const detail = typeof data.detail === "string" ? data.detail : JSON.stringify(data.detail);
+    throw new Error(detail || ("HTTP " + resp.status));
+  }
+  return data;
+}
+
+function flowText(flow) {
+  return `${flow.src_ip}:${flow.src_port} -> ${flow.dst_ip}:${flow.dst_port} (proto ${flow.protocol})`;
+}
+
+async function postFlow(action) {
+  const msg = $("flowMsg");
+  try {
+    const data = await api("/api/flows/" + action, tuplePayload());
+    if (action === "end") {
+      const f = data.ended_flow;
+      show(msg, "ok",
+        `已结束流 ${flowText(f)}\n原桶 ${f.bucket} / 出口 ${f.uplink}` +
+        (data.bucket_became_empty ? "\n该桶已变空" : "\n该桶仍有其他活动流") +
+        (data.retry_result ? renderRetry(data.retry_result) : ""));
+    } else {
+      const f = data.flow;
+      const head = action === "first-packet"
+        ? (data.reused_existing_flow ? "该流已存在，按活动流处理\n" : "首包已创建新流\n")
+        : "续包命中既有流\n";
+      show(msg, "ok",
+        head +
+        `${flowText(f)}\n哈希桶 = ${f.bucket}，出口 = ${f.uplink}，累计包数 = ${f.packets}` +
+        (data.retry_result ? renderRetry(data.retry_result) : ""));
+    }
+    refresh();
+  } catch (err) {
+    show(msg, "err", err.message);
+  }
+}
+
+function renderRetry(r) {
+  if (!r) return "";
+  if (r.applied) {
+    return `\n\n占用变化触发自动重试：份额已凑齐，已自动切表（迁移 ${r.migrations.length} 个空桶）`;
+  }
+  return `\n\n占用变化触发自动重试：仍凑不齐，维持现行表，总缺口 ${r.total_shortfall} 个可迁出空桶`;
+}
+
+function sumTargets() {
+  const t = targetsPayload();
+  const sum = t.uplink1 + t.uplink2 + t.uplink3;
+  const el = $("sumTarget");
+  el.textContent = sum;
+  el.style.color = sum === 64 ? "var(--ok)" : "var(--danger)";
+}
+["t1", "t2", "t3"].forEach((id) => $(id).addEventListener("input", sumTargets));
+sumTargets();
+
+function renderPlanTable(plan, title) {
+  let html = `<div class="hint" style="margin-top:10px">${title}</div>
+    <table><thead><tr>
+      <th>上联</th><th>现行桶数</th><th>目标桶数</th><th>需迁出</th>
+      <th>名下空桶</th><th>还差几个可迁出桶</th><th>需迁入</th>
+    </tr></thead><tbody>`;
+  for (const row of plan.per_uplink) {
+    const cls = row.shortfall > 0 ? "shortfall-row" : "";
+    html += `<tr class="${cls}">
+      <td>${row.uplink}</td><td>${row.current}</td><td>${row.target}</td>
+      <td>${row.need_out}</td><td>${row.empty_available}</td>
+      <td>${row.shortfall}</td><td>${row.need_in}</td>
+    </tr>`;
+  }
+  html += "</tbody></table>";
+  if (plan.feasible) {
+    const moves = plan.migrations.map((m) => `桶${m.bucket}: ${m.from_uplink}→${m.to_uplink}`).join("；");
+    html += `<p class="ok-text">✔ 可一次凑齐：共迁移 ${plan.migrations.length} 个空桶。${moves}</p>`;
+  } else {
+    html += `<p style="color:var(--danger);font-weight:600">✘ 凑不齐（总缺口 ${plan.total_shortfall} 个空桶），提交后将维持现行表并进入等待，桶占用变化后自动重试。</p>`;
+  }
+  return html;
+}
+
+async function dryRun() {
+  try {
+    const plan = await api("/api/adjustments/dry-run", targetsPayload());
+    $("dryResult").innerHTML = renderPlanTable(plan, "试算结果（未提交，不改变任何状态）");
+    show($("adjMsg"), "info", "试算完成，仅用于预览。");
+  } catch (err) {
+    $("dryResult").innerHTML = "";
+    show($("adjMsg"), "err", err.message);
+  }
+}
+
+async function submitAdjustment() {
+  try {
+    const data = await api("/api/adjustments", targetsPayload());
+    const plan = data.plan;
+    if (data.applied) {
+      show($("adjMsg"), "ok",
+        (data.replaced_pending ? "已替换旧的等待目标。" : "") +
+        `目标一次凑齐，桶表已切换，迁移 ${plan.migrations.length} 个空桶。`);
+    } else {
+      show($("adjMsg"), "err",
+        (data.replaced_pending ? "已替换旧的等待目标，旧目标随即失效。\n" : "") +
+        "凑不齐所需空桶，维持现行表并登记等待；占用变化后自动重试。\n" +
+        "各上联还差可迁出空桶数：" +
+        plan.per_uplink.filter((r) => r.shortfall > 0)
+          .map((r) => `${r.uplink} 差 ${r.shortfall}`).join("，"));
+    }
+    $("dryResult").innerHTML = renderPlanTable(plan, "本次提交的试算明细");
+    refresh();
+  } catch (err) {
+    show($("adjMsg"), "err", err.message);
+  }
+}
+
+function renderPending(state) {
+  const box = $("pendingBox");
+  if (!state.pending) {
+    box.innerHTML = '<span class="badge none">无等待中的调整</span>';
+    return;
+  }
+  const p = state.pending;
+  let html = `<span class="badge wait">等待空桶中</span>
+    <span class="hint" style="margin-left:8px">目标：
+      uplink1=${p.targets.uplink1}，uplink2=${p.targets.uplink2}，uplink3=${p.targets.uplink3}
+      ｜ 总缺口 ${p.total_shortfall} 个可迁出空桶</span>
+    <table style="margin-top:10px"><thead><tr>
+      <th>上联</th><th>现行</th><th>目标</th><th>需迁出</th><th>名下空桶</th><th>还差</th><th>需迁入</th>
+    </tr></thead><tbody>`;
+  for (const row of p.per_uplink) {
+    html += `<tr class="${row.shortfall > 0 ? "shortfall-row" : ""}">
+      <td>${row.uplink}</td><td>${row.current}</td><td>${row.target}</td>
+      <td>${row.need_out}</td><td>${row.empty_available}</td>
+      <td>${row.shortfall}</td><td>${row.need_in}</td></tr>`;
+  }
+  html += "</tbody></table>";
+  html += '<p class="hint">等待与试算期间，新流仍按现行表接入；提交新的有效目标会替换此等待项。</p>';
+  box.innerHTML = html;
+}
+
+function renderBuckets(state) {
+  const grid = $("bucketGrid");
+  grid.innerHTML = "";
+  for (const b of state.buckets) {
+    const div = document.createElement("div");
+    div.className = "bucket " + b.uplink + (b.active_flows > 0 ? " busy" : "");
+    div.textContent = b.index;
+    div.title = `桶 ${b.index}｜出口 ${b.uplink}｜活动流 ${b.active_flows} 条` +
+      (b.active_flows > 0 ? "（占用，不可迁移）" : "（空桶，可迁移）");
+    grid.appendChild(div);
+  }
+  const c = state.counts;
+  $("countsLine").innerHTML =
+    `现行份额：uplink1 = ${c.uplink1}，uplink2 = ${c.uplink2}，uplink3 = ${c.uplink3}（合计 64）`;
+}
+
+function renderFlows(state) {
+  const tbody = $("flowRows");
+  if (state.active_flows.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="5" class="hint">当前没有活动流</td></tr>';
+    return;
+  }
+  tbody.innerHTML = "";
+  for (const f of state.active_flows) {
+    const tr = document.createElement("tr");
+    tr.innerHTML = `<td>${flowText(f)}</td><td><strong>${f.bucket}</strong></td>
+      <td>${f.uplink}</td><td>${f.packets}</td><td></td>`;
+    const btn = document.createElement("button");
+    btn.className = "danger";
+    btn.textContent = "结束";
+    btn.onclick = () => postFlowWithTuple(f, "end");
+    tr.lastElementChild.appendChild(btn);
+    tbody.appendChild(tr);
+  }
+}
+
+async function postFlowWithTuple(f, action) {
+  try {
+    const data = await api("/api/flows/" + action, {
+      src_ip: f.src_ip, dst_ip: f.dst_ip,
+      src_port: f.src_port, dst_port: f.dst_port, protocol: f.protocol,
+    });
+    show($("flowMsg"), "ok",
+      `已结束流 ${flowText(data.ended_flow)}\n原桶 ${data.ended_flow.bucket} / 出口 ${data.ended_flow.uplink}` +
+      (data.retry_result ? renderRetry(data.retry_result) : ""));
+    refresh();
+  } catch (err) {
+    show($("flowMsg"), "err", err.message);
+  }
+}
+
+function renderEvents(state) {
+  const box = $("eventLog");
+  box.innerHTML = state.events.map((e) => {
+    const d = new Date(e.time * 1000);
+    const hhmmss = d.toLocaleTimeString("zh-CN", { hour12: false }) +
+      "." + String(d.getMilliseconds()).padStart(3, "0");
+    let cls = "";
+    if (e.type === "flow_ended") cls = "tag-end";
+    if (e.type === "adjustment_applied") cls = "tag-applied";
+    return `<div><span class="t">${hhmmss}</span><span class="${cls}">[${e.type}]</span> ${e.message}</div>`;
+  }).join("");
+}
+
+async function refresh() {
+  try {
+    const state = await fetch("/api/state").then((r) => r.json());
+    renderPending(state);
+    renderBuckets(state);
+    renderFlows(state);
+    renderEvents(state);
+  } catch (err) {
+    console.error(err);
+  }
+}
+
+refresh();
+setInterval(refresh, 2000);
+</script>
+</body>
+</html>

@@ -1,0 +1,8 @@
+# 演练内存状态，不持久化
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+venv/
+.git/
+*.egg-info/
